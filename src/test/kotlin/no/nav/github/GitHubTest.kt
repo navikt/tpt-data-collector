@@ -13,6 +13,7 @@ import org.junit.jupiter.api.assertThrows
 
 
 class GitHubTest {
+    val json = Json{ignoreUnknownKeys = true}
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
