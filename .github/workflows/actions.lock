@@ -9,19 +9,19 @@ workflows:
         - 'github/codeql-action@v4.39.1'
         - 'gradle/actions@v6.4.1'
     '.github/workflows/dependabot-automerge.yml':
-        - 'navikt/automerge-dependabot@v1.7.0'
+        - 'navikt/automerge-dependabot@v1.8.0'
     '.github/workflows/main.yaml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-java@v6.2.0'
+        - 'actions/setup-java@v6.3.0'
         - 'aquasecurity/trivy-action@v0.36.0'
-        - 'github/codeql-action@v4.39.3'
+        - 'github/codeql-action@v4.39.4'
         - 'gradle/actions@v6.4.1'
         - 'nais/deploy@master'
         - 'nais/docker-build-push@main'
     '.github/workflows/prs.yaml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/dependency-review-action@v5.0.0'
-        - 'actions/setup-java@v6.2.0'
+        - 'actions/dependency-review-action@v5.0.1'
+        - 'actions/setup-java@v6.3.0'
         - 'gradle/actions@v6.4.1'
 dependencies:
     'actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae':
@@ -49,9 +49,9 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/dependency-review-action@v5.0.0':
-        ref: 'v5.0.0'
-        commit: 'sha1-a1d282b36b6f3519aa1f3fc636f609c47dddb294'
+    'actions/dependency-review-action@v5.0.1':
+        ref: 'v5.0.1'
+        commit: 'sha1-bbc44d14a204704ccc493733616cd1e93a0321ec'
         owner_id: 44036562
         repo_id: 476372928
     'actions/setup-java@v6.1.0':
@@ -59,9 +59,9 @@ dependencies:
         commit: 'sha1-b843ebf9b913146b38da2eaa7aeddf76074ae1ad'
         owner_id: 44036562
         repo_id: 196057608
-    'actions/setup-java@v6.2.0':
-        ref: 'v6.2.0'
-        commit: 'sha1-77dd5b2ce225ea11469928ac317850245a74ae78'
+    'actions/setup-java@v6.3.0':
+        ref: 'v6.3.0'
+        commit: 'sha1-d1374f8ac74474200d16ef8ecee22c7ae7a51880'
         owner_id: 44036562
         repo_id: 196057608
     'aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514':
@@ -113,9 +113,9 @@ dependencies:
         commit: 'sha1-9b3254085494b55a0f7c4c2b3d2d52cc712ce370'
         owner_id: 9919
         repo_id: 259445878
-    'github/codeql-action@v4.39.3':
-        ref: 'v4.39.3'
-        commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
+    'github/codeql-action@v4.39.4':
+        ref: 'v4.39.4'
+        commit: 'sha1-1bd86f2fdb4b86187fa4059f16f31a3202acc9ea'
         owner_id: 9919
         repo_id: 259445878
     'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093':
@@ -162,9 +162,9 @@ dependencies:
             - 'docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121'
             - 'docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd'
             - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
-    'navikt/automerge-dependabot@v1.7.0':
-        ref: 'v1.7.0'
-        commit: 'sha1-2c57e8fdb262ad558901e1242c89b19346e3a7a1'
+    'navikt/automerge-dependabot@v1.8.0':
+        ref: 'v1.8.0'
+        commit: 'sha1-69852d2204654904759e85f88f4a45bbf8854905'
         owner_id: 11848947
         repo_id: 982732266
     'oras-project/setup-oras@005458ad77f1c8facd38a094e4af2e69e5607ff4':
