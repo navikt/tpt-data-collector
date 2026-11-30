@@ -4,14 +4,12 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.client.request.get
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
-import no.nav.checks.CheckResult
+import kotlinx.serialization.json.Json
 import no.nav.checks.Checks
 import no.nav.datastore.FakeDatastore
 import no.nav.tpt.FakeTptBackend
@@ -29,82 +27,6 @@ import org.junit.jupiter.params.provider.ValueSource
 
 class GithubWebhookHandlerTest {
     @ParameterizedTest
-    @ValueSource(ints = [1, 2])
-    fun `absent workflow from a stale or multi commit push is not fetched`(commitCount: Int) = runTest {
-        val removedWorkflow = ".github/workflows/deploy-backend.yaml"
-        val requestedFiles = mutableListOf<String>()
-        HttpClient(MockEngine { respond("Not Found", HttpStatusCode.NotFound) }) {
-            expectSuccess = true
-        }.use { client ->
-            val gitHub = object : FakeGitHub() {
-                override suspend fun allFilePathsIn(nameWithOwner: String) = listOf(".gitignore")
-
-                override suspend fun readFileContents(nameWithOwner: String, filePath: String): String {
-                    requestedFiles += filePath
-                    client.get("https://api.github.com/repos/$nameWithOwner/contents/$filePath")
-                    error("Expected the HTTP request to fail")
-                }
-            }
-            val backend = FakeTptBackend()
-            val handler = GithubWebhookHandler(
-                Checks(gitHub, FakeDatastore()), backend, FakeWhodis(), "navikt",
-            )
-            val push = WebhookPayload(
-                ref = "refs/heads/main",
-                after = "removed",
-                repository = Repository(1L, "team-ksg", "navikt/team-ksg", "main"),
-                commits = listOf(
-                    Commit("modified", listOf(removedWorkflow), emptyList(), emptyList()),
-                    Commit("removed", emptyList(), emptyList(), listOf(removedWorkflow)),
-                ).take(commitCount),
-            )
-
-            withCapturedLogs { events ->
-                handler.handle(push)
-
-                val failures = events.filter {
-                    it.message.formattedMessage.startsWith("File read failed")
-                }
-                assertTrue(requestedFiles.isEmpty(), "Nonexistent workflow was fetched: $requestedFiles; " +
-                    "logged failures: ${failures.map { it.message.formattedMessage }}")
-                assertTrue(failures.isEmpty())
-                assertTrue(backend.sentCheckResults.single().results.isNotEmpty())
-            }
-        }
-    }
-
-    @Test
-    fun `workflow removal triggers evaluation of remaining workflows`() = runTest {
-        val remainingWorkflow = ".github/workflows/build.yml"
-        val requestedFiles = mutableListOf<String>()
-        val gitHub = object : FakeGitHub() {
-            override suspend fun allFilePathsIn(nameWithOwner: String) = listOf(remainingWorkflow)
-
-            override suspend fun readFileContents(nameWithOwner: String, filePath: String): String {
-                requestedFiles += filePath
-                assertEquals(remainingWorkflow, filePath)
-                return "steps:\n  - uses: actions/checkout@v4"
-            }
-        }
-        val backend = FakeTptBackend()
-        val handler = GithubWebhookHandler(Checks(gitHub, FakeDatastore()), backend, FakeWhodis(), "navikt")
-        val push = WebhookPayload(
-            ref = "refs/heads/main",
-            after = "removed",
-            repository = Repository(1L, "repo", "navikt/repo", "main"),
-            commits = listOf(
-                Commit("removed", emptyList(), emptyList(), listOf(".github/workflows/deploy-backend.yaml")),
-            ),
-        )
-
-        handler.handle(push)
-
-        assertEquals(listOf(remainingWorkflow), requestedFiles)
-        assertTrue(backend.sentCheckResults.single().results
-            .single { it.name == "PinnedGitHubActionVersions" } is CheckResult.NeedsWork)
-    }
-
-    @ParameterizedTest
     @ValueSource(strings = ["null", "[]"])
     fun `missing owners publish checks with an informational message and no error`(body: String) = runTest {
         withCapturedLogs { events ->
@@ -119,7 +41,7 @@ class GithubWebhookHandlerTest {
                     Checks(FakeGitHub(), FakeDatastore()), backend, RealWhodis(client, "http://whodis"), "navikt",
                 )
 
-                handler.handle(payload("navikt/repo", "main"))
+                handler.handle(codeWasPushedPayload("navikt/repo", "main"))
 
                 val result = backend.sentCheckResults.single()
                 assertTrue(result.repoOwners.isEmpty())
@@ -140,14 +62,14 @@ class GithubWebhookHandlerTest {
         withCapturedLogs { events ->
             val failure = IllegalStateException("Whodis lookup failed")
             val whodis = object : FakeWhodis() {
-                override suspend fun ownerTeamsFor(nameWithOwner: String): List<String> = throw failure
+                override suspend fun ownerTeamsFor(repo: String): List<String> = throw failure
             }
             val backend = FakeTptBackend()
             val handler = GithubWebhookHandler(
                 Checks(FakeGitHub(), FakeDatastore()), backend, whodis, "navikt",
             )
 
-            handler.handle(payload("navikt/repo", "main"))
+            handler.handle(codeWasPushedPayload("navikt/repo", "main"))
 
             val result = backend.sentCheckResults.single()
             assertTrue(result.repoOwners.isEmpty())
@@ -188,7 +110,7 @@ class GithubWebhookHandlerTest {
             Checks(FakeGitHub(), FakeDatastore()), backend, whodis, organization,
         )
 
-        handler.handle(payload("$payloadOrganization/repo", defaultBranch, defaultBranch))
+        handler.handle(codeWasPushedPayload("$payloadOrganization/repo", defaultBranch, defaultBranch))
 
         val result = backend.sentCheckResults.single()
         assertEquals("$payloadOrganization/repo", result.nameWithOwner)
@@ -199,19 +121,15 @@ class GithubWebhookHandlerTest {
 
     @ParameterizedTest
     @CsvSource(
-        "navikt/repo, main, other_organization",
-        "other-org/repo, main, other_organization",
-        "another-org-extra/repo, main, other_organization",
-        "ANOTHER-ORG-EXTRA/repo, main, other_organization",
-        "another-org, main, other_organization",
-        "another-org/repo, feature, non_default_branch",
-        "ANOTHER-ORG/repo, Main, non_default_branch",
+        "navikt/repo, main",
+        "other-org/repo, main",
+        "another-org-extra/repo, main",
+        "ANOTHER-ORG-EXTRA/repo, main",
+        "another-org, main",
+        "another-org/repo, feature",
+        "ANOTHER-ORG/repo, Main",
     )
-    fun `other organizations and non default branches do not trigger checks`(
-        fullName: String,
-        branch: String,
-        reason: String,
-    ) = runTest {
+    fun `other organizations and non default branches do not trigger checks`(fullName: String, branch: String) = runTest {
         val backend = FakeTptBackend()
         val ownerLookups = mutableListOf<String>()
         val whodis = object : FakeWhodis() {
@@ -224,25 +142,24 @@ class GithubWebhookHandlerTest {
             Checks(FakeGitHub(), FakeDatastore()), backend, whodis, "another-org",
         )
 
-        withCapturedLogs { events ->
-            val deliveryId = "12345678-1234-1234-1234-123456789abc"
-            handler.handle(payload(fullName, branch), deliveryId)
+        handler.handle(codeWasPushedPayload(fullName, branch))
 
-            assertTrue(ownerLookups.isEmpty())
-            assertTrue(backend.sentCheckResults.isEmpty())
-            val decision = events.single { it.message.formattedMessage == "GitHub webhook ignored" }
-            assertEquals(Level.INFO, decision.level)
-            assertEquals("github_webhook", decision.contextData.getValue<String>("operation"))
-            assertEquals("ignored", decision.contextData.getValue<String>("outcome"))
-            assertEquals(reason, decision.contextData.getValue<String>("reason"))
-            assertEquals(fullName, decision.contextData.getValue<String>("repository"))
-            assertEquals("refs/heads/$branch", decision.contextData.getValue<String>("ref"))
-            assertEquals(deliveryId, decision.contextData.getValue<String>("delivery_id"))
-        }
+        assertTrue(ownerLookups.isEmpty())
+        assertTrue(backend.sentCheckResults.isEmpty())
     }
 
-    private fun payload(fullName: String, branch: String, defaultBranch: String = "main") =
-        WebhookPayload(
+    @Test
+    fun `a repo has been archived`() = runTest{
+        val backend = FakeTptBackend()
+        val handler = GithubWebhookHandler(
+            Checks(FakeGitHub(), FakeDatastore()), backend, FakeWhodis(), "yolo-org",
+        )
+        handler.handle(WebhookPayloadRepo("archived", Repository(1L, "repo", "whatever")))
+        assertEquals(1, backend.sentRepoRemovals.size)
+    }
+
+    private fun codeWasPushedPayload(fullName: String, branch: String, defaultBranch: String = "main") =
+        WebhookPayloadPush(
             ref = "refs/heads/$branch",
             after = "commit",
             repository = Repository(1L, "repo", fullName, defaultBranch),

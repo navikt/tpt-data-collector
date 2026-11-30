@@ -7,14 +7,23 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNames
 import kotlin.uuid.Uuid
 
+sealed interface WebhookPayload {
+    val repository: Repository
+}
+
 @Serializable
-class WebhookPayload (
+class WebhookPayloadRepo (
+    val action: String,
+    override val repository: Repository
+) : WebhookPayload
+
+@Serializable
+class WebhookPayloadPush (
     val ref: String,
     val after: String,
-    val repository: Repository,
-    val commits: List<Commit>
-) {
-}
+    override val repository: Repository,
+    val commits: List<Commit> = emptyList()
+) : WebhookPayload
 
 @Serializable
 class Repository (
@@ -23,7 +32,7 @@ class Repository (
     @JsonNames("full_name")
     val nameWithOwner: String,
     @JsonNames("master_branch")
-    val masterBranch: String,
+    val masterBranch: String? = null,
 )
 
 @Serializable

@@ -25,6 +25,12 @@ data class GitHubSyncEvent(
     val timestamp: String
 )
 
+@Serializable
+data class GitHubRepoRemovedEvent(
+    val repoWithOwner: String,
+    val timestamp: String
+)
+
 class GitHubCollectHandler(
     private val gitHub: GitHub,
     private val whodis: Whodis,

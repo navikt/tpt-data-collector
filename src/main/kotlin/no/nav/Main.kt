@@ -22,8 +22,8 @@ import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.statuspages.StatusPages
-import io.ktor.server.request.path
 import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
@@ -59,7 +59,7 @@ import no.nav.github.GitHubCollectRequest
 import no.nav.github.GithubWebhookHandler
 import no.nav.github.RealGitHub
 import no.nav.github.validateDeliveryId
-import no.nav.github.WebhookPayload
+import no.nav.logging.logFailure
 import no.nav.metrics.TPTMetrics
 import no.nav.tpt.TexasTokenProvider
 import no.nav.tpt.TptBackend
@@ -67,7 +67,6 @@ import no.nav.tpt.TptBackendClient
 import no.nav.tpt.TptRequestHandler
 import no.nav.whodis.RealWhodis
 import no.nav.whodis.Whodis
-import no.nav.logging.logFailure
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
 import org.slf4j.event.Level
@@ -143,23 +142,27 @@ fun Application.businessModule(gitHub: GitHub,
 
     install(StatusPages) {
         exception<Throwable> { call, cause ->
-            if (cause is CancellationException) throw cause
-            this@businessModule.log.logFailure(
-                "HTTP request failed", cause,
-                "method" to call.request.httpMethod.value, "path" to call.request.path()
-            )
-            call.respondText(text = "500: Well that didn't work..." , status = InternalServerError)
+            when (cause) {
+                is CancellationException -> throw cause
+                is SerializationException -> call.respond(HttpStatusCode.BadRequest)
+                else -> {
+                    this@businessModule.log.logFailure(
+                        "HTTP request failed", cause,
+                        "method" to call.request.httpMethod.value, "path" to call.request.path()
+                    )
+                    call.respondText(text = "500: Well that didn't work..." , status = InternalServerError)
+                }
+            }
         }
     }
 
     routing {
         route("/webhook/github") {
             install(createGhWebhookAuthPlugin(config.githubWebhookSecret))
-            val json = Json { ignoreUnknownKeys = true }
             post {
-                val body = call.attributes[AttributeKey<String>("body")]
+                val reqBody = call.attributes[AttributeKey<String>("body")]
                 val payload = try {
-                    json.decodeFromString<WebhookPayload>(body)
+                    githubWebhookHandler.parse(reqBody)
                 } catch (_: SerializationException) {
                     call.respond(HttpStatusCode.BadRequest)
                     return@post

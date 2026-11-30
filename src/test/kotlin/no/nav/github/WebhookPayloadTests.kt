@@ -36,7 +36,7 @@ class WebhookPayloadTests {
     fun `Should parse changed files`() {
         val body = this::class.java.getResource("/github_push_webhook.json")?.readText()!!
         val json = Json { ignoreUnknownKeys = true }
-        val parsed = json.decodeFromString<WebhookPayload>(body)
+        val parsed = json.decodeFromString<WebhookPayloadPush>(body)
         assertEquals("37d227fab89efd842a60a5c07440c72e0cf4540d", parsed.after)
         assertEquals(1137368110L, parsed.repository.id)
         assertEquals(1, parsed.commits.size)

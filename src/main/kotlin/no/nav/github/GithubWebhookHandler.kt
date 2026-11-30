@@ -7,6 +7,8 @@ import no.nav.checks.Checks
 import no.nav.metrics.TPTMetrics
 import no.nav.tpt.TptBackend
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import no.nav.logging.logEvent
 import no.nav.logging.logFailure
 import org.slf4j.event.Level
@@ -14,24 +16,41 @@ import org.slf4j.event.Level
 class GithubWebhookHandler(val checks: Checks, val backend: TptBackend, val whodis: Whodis, private val organization: String) {
     val logger = KtorSimpleLogger(this::class.java.name)
 
-    suspend fun handle(webhookPayload: WebhookPayload, deliveryId: String? = null) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** Parses a push event, or else a repository event. Throws [SerializationException] if neither matches. */
+    fun parse(requestBody: String): WebhookPayload =
+        try {
+            json.decodeFromString<WebhookPayloadPush>(requestBody)
+        } catch (_: SerializationException) {
+            json.decodeFromString<WebhookPayloadRepo>(requestBody)
+        }
+
+    suspend fun handle(payload: WebhookPayload, deliveryId: String? = null) {
         TPTMetrics.webhookReceived()
-        val nameWithOwner = webhookPayload.repository.nameWithOwner
-        val ignoreReason = ignoreReason(webhookPayload)
+        when (payload) {
+            is WebhookPayloadPush -> handleCodePush(payload, deliveryId)
+            is WebhookPayloadRepo -> handleRepoChanged(payload, deliveryId)
+        }
+    }
+
+    private suspend fun handleCodePush(payload: WebhookPayloadPush, deliveryId: String?) {
+        val nameWithOwner = payload.repository.nameWithOwner
+        val ignoreReason = ignoreReason(payload)
         if (ignoreReason != null) {
             logger.logEvent(
                 Level.INFO, "GitHub webhook ignored",
                 "operation" to "github_webhook", "outcome" to "ignored", "reason" to ignoreReason,
-                "repository" to nameWithOwner, "ref" to webhookPayload.ref, "delivery_id" to deliveryId
+                "repository" to nameWithOwner, "ref" to payload.ref, "delivery_id" to deliveryId
             )
             return
         }
         logger.logEvent(
             Level.INFO, "GitHub webhook accepted",
             "operation" to "github_webhook", "outcome" to "scheduled",
-            "repository" to nameWithOwner, "ref" to webhookPayload.ref, "delivery_id" to deliveryId
+            "repository" to nameWithOwner, "ref" to payload.ref, "delivery_id" to deliveryId
         )
-        val changedFiles: Set<String> = webhookPayload.commits.flatMap { it.added + it.modified + it.removed }.toSet()
+        val changedFiles: Set<String> = payload.commits.flatMap { it.added + it.modified }.toSet()
         val repoOwners = try {
             TPTMetrics.whodisLookups(1)
             whodis.ownerTeamsFor(nameWithOwner).also { owners ->
@@ -55,7 +74,20 @@ class GithubWebhookHandler(val checks: Checks, val backend: TptBackend, val whod
         }
     }
 
-    private fun ignoreReason(payload: WebhookPayload): String? {
+    private suspend fun handleRepoChanged(payload: WebhookPayloadRepo, deliveryId: String?) {
+        if (payload.action !in listOf("archived", "deleted")) return
+
+        logger.logEvent(
+            Level.INFO, "Repository was deleted or archived",
+            "operation" to "github_webhook", "outcome" to payload.action,
+            "repository" to payload.repository.nameWithOwner, "delivery_id" to deliveryId
+        )
+        if (backend.sendRepoDeletedOrArchived(payload.repository.nameWithOwner)) {
+            TPTMetrics.msgsSentToTpt(1)
+        }
+    }
+
+    private fun ignoreReason(payload: WebhookPayloadPush): String? {
         if (!payload.repository.nameWithOwner.startsWith("$organization/", ignoreCase = true)) {
             return "other_organization"
         }

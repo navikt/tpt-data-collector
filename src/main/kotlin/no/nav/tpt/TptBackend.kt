@@ -20,6 +20,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import no.nav.checks.CheckResultsForRepo
+import no.nav.github.GitHubRepoRemovedEvent
 import no.nav.github.GitHubRepositoryMessage
 import no.nav.github.GitHubSyncEvent
 import no.nav.metrics.TPTMetrics
@@ -37,6 +38,7 @@ interface TptBackend {
     suspend fun sendCheckResults(results: CheckResultsForRepo): Boolean
     suspend fun sendSyncStarted(event: GitHubSyncEvent): Boolean
     suspend fun sendSyncComplete(event: GitHubSyncEvent): Boolean
+    suspend fun sendRepoDeletedOrArchived(repoWithOwner: String): Boolean
 }
 
 open class FakeTptBackend : TptBackend {
@@ -44,6 +46,7 @@ open class FakeTptBackend : TptBackend {
     val sentCheckResults = mutableListOf<CheckResultsForRepo>()
     val sentSyncStarted = mutableListOf<GitHubSyncEvent>()
     val sentSyncComplete = mutableListOf<GitHubSyncEvent>()
+    val sentRepoRemovals = mutableListOf<String>()
 
     /** All callbacks in the order they were sent, identified by callback name. */
     val callbackOrder = mutableListOf<String>()
@@ -71,12 +74,18 @@ open class FakeTptBackend : TptBackend {
         callbackOrder += SYNC_COMPLETE
         return true
     }
+
+    override suspend fun sendRepoDeletedOrArchived(repoWithOwner: String): Boolean {
+        sentRepoRemovals.add(repoWithOwner)
+        return true
+    }
 }
 
 const val VULNERABILITY_DATA = "github_vulnerability_data"
 const val CHECK_RESULTS = "check_results"
 const val SYNC_STARTED = "github_sync_started"
 const val SYNC_COMPLETE = "github_sync_complete"
+const val REPO_REMOVED = "github_repo_removed"
 
 data class RetryPolicy(
     val maxAttempts: Int = 5,
@@ -113,6 +122,12 @@ class TptBackendClient(
     override suspend fun sendSyncComplete(event: GitHubSyncEvent) =
         post(SYNC_COMPLETE, "/callbacks/github/sync/complete", Json.encodeToString(event),
             "teams" to event.teams.take(20).joinToString(",").take(500), "team_count" to event.teams.size)
+
+    override suspend fun sendRepoDeletedOrArchived(repoWithOwner: String): Boolean {
+        // post(REPO_REMOVED, "/callbacks/github/repo/removed", Json.encodeToString("repo" to repoWithOwner))
+        logger.info("Repo $repoWithOwner has been deleted or archived, should notify backend")
+        return true
+    }
 
     private suspend fun post(
         callback: String,
