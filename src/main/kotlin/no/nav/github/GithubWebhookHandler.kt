@@ -85,6 +85,12 @@ class GithubWebhookHandler(val checks: Checks, val backend: TptBackend, val whod
 
         if (backend.sendRepoDeletedOrArchived(payload.repository.nameWithOwner)) {
             TPTMetrics.msgsSentToTpt(1)
+        } else {
+            logger.logEvent(
+                Level.WARN, "Failed to notify TPT about deleted or archived repo",
+                "operation" to "github_webhook", "outcome" to payload.action,
+                "repository" to payload.repository.nameWithOwner, "delivery_id" to deliveryId
+            )
         }
     }
 

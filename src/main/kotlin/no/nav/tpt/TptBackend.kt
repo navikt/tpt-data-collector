@@ -130,7 +130,7 @@ class TptBackendClient(
 
     override suspend fun sendRepoDeletedOrArchived(repoWithOwner: String): Boolean {
         httpCall(httpMethod = Delete, callback = REPO_REMOVED, path = "/callbacks/checks",
-            queryParams = mapOf("repository" to repoWithOwner))
+            queryParams = mapOf("repoWithOwner" to repoWithOwner))
         logger.info("Repo $repoWithOwner has been deleted or archived, backend has been notified")
         return true
     }
