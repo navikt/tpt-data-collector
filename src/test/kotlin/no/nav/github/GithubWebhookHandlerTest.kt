@@ -9,7 +9,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import no.nav.checks.Checks
 import no.nav.datastore.FakeDatastore
 import no.nav.tpt.FakeTptBackend

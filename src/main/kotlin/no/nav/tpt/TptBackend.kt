@@ -5,12 +5,17 @@ import io.ktor.client.call.body
 import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.content.TextContent
 import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpMethod.Companion.Delete
+import io.ktor.http.HttpMethod.Companion.Post
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.http.parametersOf
 import io.ktor.util.logging.KtorSimpleLogger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -20,13 +25,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import no.nav.checks.CheckResultsForRepo
-import no.nav.github.GitHubRepoRemovedEvent
 import no.nav.github.GitHubRepositoryMessage
 import no.nav.github.GitHubSyncEvent
-import no.nav.metrics.TPTMetrics
 import no.nav.logging.FailureDetails
 import no.nav.logging.logDetails
 import no.nav.logging.logEvent
+import no.nav.metrics.TPTMetrics
 import org.slf4j.event.Level
 
 /**
@@ -109,31 +113,35 @@ class TptBackendClient(
     private val logger = KtorSimpleLogger(this::class.java.name)
 
     override suspend fun sendVulnerabilityData(message: GitHubRepositoryMessage) =
-        post(VULNERABILITY_DATA, "/callbacks/github/vulnerabilities", Json.encodeToString(message),
-            "repository" to message.nameWithOwner)
+        httpCall(
+            httpMethod = Post, callback = VULNERABILITY_DATA, path = "/callbacks/github/vulnerabilities", jsonBody = Json.encodeToString(message),
+            context = mapOf("repository" to message.nameWithOwner))
 
     override suspend fun sendCheckResults(results: CheckResultsForRepo) =
-        post(CHECK_RESULTS, "/callbacks/checks", Json.encodeToString(results), "repository" to results.nameWithOwner)
+        httpCall(httpMethod = Post, callback = CHECK_RESULTS, path = "/callbacks/checks", jsonBody = Json.encodeToString(results), context = mapOf("repository" to results.nameWithOwner))
 
     override suspend fun sendSyncStarted(event: GitHubSyncEvent) =
-        post(SYNC_STARTED, "/callbacks/github/sync/started", Json.encodeToString(event),
-            "teams" to event.teams.take(20).joinToString(",").take(500), "team_count" to event.teams.size)
+        httpCall(httpMethod = Post, callback = SYNC_STARTED, path = "/callbacks/github/sync/started", jsonBody = Json.encodeToString(event),
+            context = mapOf("teams" to event.teams.take(20).joinToString(",").take(500), "team_count" to event.teams.size))
 
     override suspend fun sendSyncComplete(event: GitHubSyncEvent) =
-        post(SYNC_COMPLETE, "/callbacks/github/sync/complete", Json.encodeToString(event),
-            "teams" to event.teams.take(20).joinToString(",").take(500), "team_count" to event.teams.size)
+        httpCall(httpMethod = Post, callback = SYNC_COMPLETE, path = "/callbacks/github/sync/complete", jsonBody = Json.encodeToString(event),
+            context = mapOf("teams" to event.teams.take(20).joinToString(",").take(500), "team_count" to event.teams.size))
 
     override suspend fun sendRepoDeletedOrArchived(repoWithOwner: String): Boolean {
-        // post(REPO_REMOVED, "/callbacks/github/repo/removed", Json.encodeToString("repo" to repoWithOwner))
-        logger.info("Repo $repoWithOwner has been deleted or archived, should notify backend")
+        httpCall(httpMethod = Delete, callback = REPO_REMOVED, path = "/callbacks/checks",
+            queryParams = mapOf("repository" to repoWithOwner))
+        logger.info("Repo $repoWithOwner has been deleted or archived, backend has been notified")
         return true
     }
 
-    private suspend fun post(
+    private suspend fun httpCall(
+        httpMethod: HttpMethod,
         callback: String,
         path: String,
-        jsonBody: String,
-        vararg context: Pair<String, Any?>
+        jsonBody: String? = null,
+        queryParams: Map<String, String> = emptyMap(),
+        context: Map<String, Any?> = emptyMap()
     ): Boolean {
         var attempt = 1
         while (true) {
@@ -141,10 +149,16 @@ class TptBackendClient(
             val failure = try {
                 val token = tokenProvider.token()
                 dependency = "tpt_backend"
-                val response = httpClient.post("${baseUrl.trimEnd('/')}$path") {
+                val response = httpClient.request("${baseUrl.trimEnd('/')}$path") {
+                    url {
+                        queryParams.forEach { (k, v) -> parameters.append(k, v) }
+                    }
+                    method = httpMethod
                     expectSuccess = false
                     bearerAuth(token)
-                    setBody(TextContent(jsonBody, ContentType.Application.Json))
+                    jsonBody?.also {
+                        setBody(TextContent(it, ContentType.Application.Json))
+                    }
                 }
                 val details = FailureDetails(
                     Level.ERROR, listOf("failure" to "http", "status" to response.status.value)
@@ -152,7 +166,7 @@ class TptBackendClient(
                 when {
                     response.status.isSuccess() -> return true
                     !response.status.isRetryable() -> {
-                        return giveUp(callback, context, attempt, dependency, details)
+                        return giveUp(callback, context.toList().toTypedArray(), attempt, dependency, details)
                     }
                     else -> details
                 }
@@ -163,12 +177,12 @@ class TptBackendClient(
             }
 
             if (attempt >= retryPolicy.maxAttempts) {
-                return giveUp(callback, context, attempt, dependency, failure)
+                return giveUp(callback, context.toList().toTypedArray(), attempt, dependency, failure)
             }
             val backoff = retryPolicy.delayBeforeAttempt(attempt + 1)
             logger.logEvent(
                 Level.WARN, "Backend callback failed; retrying",
-                *context, *failure.fields.toTypedArray(),
+                *context.toList().toTypedArray(), *failure.fields.toTypedArray(),
                 "callback" to callback, "dependency" to dependency,
                 "attempt" to attempt, "max_attempts" to retryPolicy.maxAttempts,
                 "delay_ms" to backoff.inWholeMilliseconds,

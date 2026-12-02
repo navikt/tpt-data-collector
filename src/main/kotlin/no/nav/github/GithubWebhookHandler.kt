@@ -82,6 +82,7 @@ class GithubWebhookHandler(val checks: Checks, val backend: TptBackend, val whod
             "operation" to "github_webhook", "outcome" to payload.action,
             "repository" to payload.repository.nameWithOwner, "delivery_id" to deliveryId
         )
+
         if (backend.sendRepoDeletedOrArchived(payload.repository.nameWithOwner)) {
             TPTMetrics.msgsSentToTpt(1)
         }
