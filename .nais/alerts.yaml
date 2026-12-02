@@ -1,0 +1,28 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tpt-data-collector-alerts
+  namespace: appsec
+  labels:
+    team: appsec
+spec:
+  groups:
+    - name: tpt-data-collector
+      rules:
+        - alert: TptDataCollectorIncreasedUnauthRate
+          expr: |
+            (
+              sum(rate(ktor_http_server_requests_seconds_count{app="tpt-data-collector", namespace="appsec", status=~"5.."}[5m]))
+              /
+              sum(rate(ktor_http_server_requests_seconds_count{app="tpt-data-collector", namespace="appsec"}[5m]))
+            ) > 0.05
+            and
+            sum(rate(ktor_http_server_requests_seconds_count{app="tpt-data-collector", namespace="appsec"}[5m])) > 0.01
+          for: 10m
+          labels:
+            namespace: appsec
+            severity: warning
+          annotations:
+            summary: "Increase in 4xx-replies from tpt-data-collector"
+            consequence: "Webhooks from GitHub or requests from tpt-backend are not authorizec."
+            action: "Check logs in Loki: `{app=\"tpt-data-collector\", namespace=\"appsec\"} |= \"ERROR\"`"
