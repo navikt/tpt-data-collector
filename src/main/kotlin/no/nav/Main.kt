@@ -281,7 +281,7 @@ private fun createGhWebhookAuthPlugin(macSecret: String) = createRouteScopedPlug
             .doFinal(bodyAsText.toByteArray())
         val ours = "sha256=${digest.fold("") { str, byte -> str + "%02x".format(byte) }}"
         if (!MessageDigest.isEqual(theirs.toByteArray(), ours.toByteArray())) {
-            call.respond(HttpStatusCode.Unauthorized, "Signature is invalid")
+            call.respond(HttpStatusCode.Forbidden, "Signature is invalid")
             return@onCall
         }
     }

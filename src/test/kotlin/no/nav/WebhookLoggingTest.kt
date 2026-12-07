@@ -117,7 +117,7 @@ class WebhookLoggingTest {
             assertEquals(HttpStatusCode.Unauthorized, client.post("/webhook/github") {
                 setBody(webhookBody)
             }.status)
-            assertEquals(HttpStatusCode.Unauthorized, client.post("/webhook/github") {
+            assertEquals(HttpStatusCode.Forbidden, client.post("/webhook/github") {
                 setBody(webhookBody)
                 header("X-Hub-Signature-256", "sha256=invalid")
             }.status)
@@ -136,7 +136,7 @@ class WebhookLoggingTest {
                     it.message.formattedMessage.contains("202") &&
                     it.message.formattedMessage.contains("/webhook/github")
             })
-            assertEquals(2, accessLogs.count { it.contains("401") && it.contains("/webhook/github") })
+            assertEquals(1, accessLogs.count { it.contains("403") && it.contains("/webhook/github") })
             assertTrue(accessLogs.any { it.contains("400") && it.contains("/webhook/github") })
             assertTrue(accessLogs.any { it.contains("202") && it.contains("/logging-test/accepted") })
             assertTrue(accessLogs.any { it.contains("500") && it.contains("/logging-test/error") })

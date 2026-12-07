@@ -98,6 +98,6 @@ class KtorModulesTest {
             setBody(requestBody)
             header("X-Hub-Signature-256", "sha256=568d75ef1e0ef6b498c78f0b46a3484c65bcc115c136f18a045aa6433bcf313e")
         }
-        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertEquals(HttpStatusCode.Forbidden, response.status)
     }
 }
