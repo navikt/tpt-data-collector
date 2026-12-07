@@ -24,5 +24,5 @@ spec:
             severity: warning
           annotations:
             summary: "Increase in 4xx-replies from tpt-data-collector"
-            consequence: "Webhooks from GitHub or requests from tpt-backend are not authorizec."
+            consequence: "Webhooks from GitHub or requests from tpt-backend are not authorized."
             action: "Check logs in Loki: `{app=\"tpt-data-collector\", namespace=\"appsec\"} |= \"ERROR\"`"
