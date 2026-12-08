@@ -13,8 +13,11 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.writeFully
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.Date
@@ -164,5 +167,107 @@ class TriggerEndpointsTest {
         val results = withTimeout(10.seconds) { received.await() }
         assertEquals("$organization/tpt-data-collector", results.nameWithOwner)
         assertEquals(listOf("tulleteam"), results.repoOwners)
+    }
+
+    private class RecordingBackend : FakeTptBackend() {
+        val sent = java.util.concurrent.atomic.AtomicInteger()
+        override suspend fun sendCheckResults(results: CheckResultsForRepo): Boolean {
+            sent.incrementAndGet()
+            return super.sendCheckResults(results)
+        }
+    }
+
+    private val validFormatSignature = "sha256=" + "0".repeat(64)
+
+    private fun sign(body: ByteArray) = "sha256=" + Mac.getInstance("HmacSHA256").apply {
+        init(SecretKeySpec("dummy".toByteArray(), "HmacSHA256"))
+    }.doFinal(body).joinToString("") { "%02x".format(it) }
+
+    private fun io.ktor.server.testing.ApplicationTestBuilder.webhookApp(backend: FakeTptBackend) = application {
+        businessModule(FakeGitHub(), FakeDatastore(), backend, FakeWhodis(), ApplikasjonsConfig(githubWebhookSecret = "dummy", githubOrganization = "navikt"))
+    }
+
+    @Test
+    fun `github webhook rejects oversized body with content length using 413`() = testApplication {
+        val backend = RecordingBackend()
+        webhookApp(backend)
+
+        val response = client.post("/webhook/github") {
+            setBody(ByteArray(MAX_WEBHOOK_BODY_BYTES + 1))
+            header("X-Hub-Signature-256", validFormatSignature)
+        }
+
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        assertEquals(0, backend.sent.get())
+    }
+
+    @Test
+    fun `github webhook rejects oversized chunked body using 413`() = testApplication {
+        val backend = RecordingBackend()
+        webhookApp(backend)
+
+        val response = client.post("/webhook/github") {
+            setBody(object : OutgoingContent.WriteChannelContent() {
+                override suspend fun writeTo(channel: ByteWriteChannel) {
+                    val chunk = ByteArray(64 * 1024)
+                    repeat(MAX_WEBHOOK_BODY_BYTES / chunk.size + 1) { channel.writeFully(chunk) }
+                }
+            })
+            header("X-Hub-Signature-256", validFormatSignature)
+        }
+
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        assertEquals(0, backend.sent.get())
+    }
+
+    @Test
+    fun `github webhook answers 401 for missing signature`() = testApplication {
+        webhookApp(RecordingBackend())
+
+        val response = client.post("/webhook/github") { setBody(ByteArray(MAX_WEBHOOK_BODY_BYTES + 1)) }
+
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+    }
+
+    @Test
+    fun `github webhook answers 403 for malformed signature before the size check`() = testApplication {
+        webhookApp(RecordingBackend())
+
+        listOf("garbage", "sha256=abc", "sha256=" + "G".repeat(64), "sha256=" + "A".repeat(64)).forEach { signature ->
+            val response = client.post("/webhook/github") {
+                setBody(ByteArray(MAX_WEBHOOK_BODY_BYTES + 1))
+                header("X-Hub-Signature-256", signature)
+            }
+            assertEquals(HttpStatusCode.Forbidden, response.status, signature)
+        }
+    }
+
+    @Test
+    fun `github webhook answers 403 for bad signature on in-limit body`() = testApplication {
+        val backend = RecordingBackend()
+        webhookApp(backend)
+
+        val response = client.post("/webhook/github") {
+            setBody("{}")
+            header("X-Hub-Signature-256", validFormatSignature)
+        }
+
+        assertEquals(HttpStatusCode.Forbidden, response.status)
+        assertEquals(0, backend.sent.get())
+    }
+
+    @Test
+    fun `github webhook accepts a validly signed body at the size limit`() = testApplication {
+        webhookApp(RecordingBackend())
+        val body = ByteArray(MAX_WEBHOOK_BODY_BYTES) { ' '.code.toByte() }
+        "{}".toByteArray().copyInto(body)
+
+        val response = client.post("/webhook/github") {
+            setBody(body)
+            header("X-Hub-Signature-256", sign(body))
+        }
+
+        // Signature passed and the size limit was not hit; the payload itself is not a push event.
+        assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 }

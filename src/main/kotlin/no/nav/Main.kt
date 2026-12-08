@@ -25,6 +25,8 @@ import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
+import io.ktor.server.request.contentLength
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.request.userAgent
 import io.ktor.server.response.respond
@@ -34,12 +36,15 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import io.micrometer.core.instrument.binder.jvm.JvmGcMetrics
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics
 import io.micrometer.core.instrument.binder.jvm.JvmThreadMetrics
 import io.micrometer.core.instrument.binder.logging.Log4j2Metrics
 import io.micrometer.core.instrument.binder.system.ProcessorMetrics
 import io.micrometer.core.instrument.binder.system.UptimeMetrics
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -163,7 +168,7 @@ fun Application.businessModule(gitHub: GitHub,
         route("/webhook/github") {
             install(createGhWebhookAuthPlugin(config.githubWebhookSecret))
             post {
-                val reqBody = call.attributes[AttributeKey<String>("body")]
+                val reqBody = call.attributes[webhookBodyKey]
                 val payload = try {
                     githubWebhookHandler.parse(reqBody)
                 } catch (_: SerializationException) {
@@ -270,25 +275,55 @@ fun Application.naisModule() {
     }
 }
 
+internal const val MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024
+
+private val webhookBodyKey = AttributeKey<String>("body")
+private val signaturePattern = Regex("^sha256=[0-9a-f]{64}$")
+
+private suspend fun ByteReadChannel.readAtMost(limit: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        val read = readAvailable(buffer)
+        if (read < 0) return out.toByteArray()
+        if (out.size() + read > limit) return null
+        out.write(buffer, 0, read)
+    }
+}
+
 private fun createGhWebhookAuthPlugin(macSecret: String) = createRouteScopedPlugin("GitHubWebhookReceiver") {
     val secretKey = SecretKeySpec(macSecret.toByteArray(), "HmacSHA256")
     onCall { call ->
-        val bodyAsText = call.receiveText()
-        call.attributes[AttributeKey<String>("body")] = bodyAsText
+        // Check the signature header shape before buffering anything from unauthenticated callers.
         val theirs = call.request.headers["X-Hub-Signature-256"] ?: ""
         if (theirs.isEmpty()) {
             call.respond(HttpStatusCode.Unauthorized, "Signature is missing")
             return@onCall
         }
-        val digest = Mac.getInstance("HmacSHA256").also { it.init(secretKey) }
-            .doFinal(bodyAsText.toByteArray())
-        val ours = "sha256=${digest.fold("") { str, byte -> str + "%02x".format(byte) }}"
+        if (!signaturePattern.matches(theirs)) {
+            call.respond(HttpStatusCode.Forbidden, "Signature is invalid")
+            return@onCall
+        }
+        val declaredLength = call.request.contentLength()
+        if (declaredLength != null && declaredLength > MAX_WEBHOOK_BODY_BYTES) {
+            call.respond(HttpStatusCode.PayloadTooLarge, "Request body is too large")
+            return@onCall
+        }
+        // Content-Length may be absent (chunked) or wrong, so enforce the cap while streaming.
+        val bodyBytes = call.receiveChannel().readAtMost(MAX_WEBHOOK_BODY_BYTES)
+        if (bodyBytes == null) {
+            call.respond(HttpStatusCode.PayloadTooLarge, "Request body is too large")
+            return@onCall
+        }
+        val digest = Mac.getInstance("HmacSHA256").also { it.init(secretKey) }.doFinal(bodyBytes)
+        val ours = "sha256=${digest.joinToString("") { "%02x".format(it) }}"
         if (!MessageDigest.isEqual(theirs.toByteArray(), ours.toByteArray())) {
             val userAgent = call.request.userAgent() ?: "unknown"
             call.application.log.info("Auth failed from User-Agent: ${userAgent.filterForLog()}")
             call.respond(HttpStatusCode.Forbidden, "Signature is invalid")
             return@onCall
         }
+        call.attributes[webhookBodyKey] = bodyBytes.decodeToString()
     }
 }
 

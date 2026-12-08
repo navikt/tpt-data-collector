@@ -69,6 +69,8 @@ The file inventory contains blob paths (including symlinks), not directories or 
 
 ## Deployment and operations
 
+`POST /webhook/github` accepts bodies up to 5 MiB (`MAX_WEBHOOK_BODY_BYTES`). The signature header is checked before the body is read: missing gives `401`, malformed gives `403`, an oversized body gives `413`, and a wrong signature gives `403`. The ingress body limit is not configured or documented, so do not rely on it.
+
 Pushes to `main` deploy to `prod-gcp` (namespace `appsec`) via [`main.yaml`](.github/workflows/main.yaml) and [`.nais/nais.yaml`](.nais/nais.yaml). Only `/webhook/github` is exposed publicly.
 
 Logs go to Loki. Notable metrics: `tpt_backend_callbacks_failed{callback}`, `file_checks_skipped{reason}`, `checks_issues_found`, `checks_runtime{type}`.
