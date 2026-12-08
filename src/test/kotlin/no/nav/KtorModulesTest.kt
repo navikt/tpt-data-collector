@@ -100,4 +100,17 @@ class KtorModulesTest {
         }
         assertEquals(HttpStatusCode.Forbidden, response.status)
     }
+
+    @Test
+    fun `filterForLog - control characters are stripped`() {
+        val cleaned = "abcde\t\r\n".filterForLog()
+        assertEquals("abcde", cleaned)
+    }
+
+    @Test
+    fun `filterForLog - strings beyond 50 chars are trimmed`() {
+        val expected = buildString { repeat(50) { append('a') } }
+        val actual = buildString { repeat(51) { append('a') } }.filterForLog()
+        assertEquals(expected, actual)
+    }
 }
