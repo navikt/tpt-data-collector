@@ -27,6 +27,59 @@ class ChecksTest {
     private val lockfile = ".github/workflows/actions.lock"
     private val unpinnedWorkflow = "steps:\n  - uses: actions/checkout@v4"
 
+    @Test
+    fun `a Dockerfile with a byte order mark is evaluated instead of logged as an unexpected failure`() = runBlocking {
+        val gitHub = FileGitHub(
+            mapOf(
+                "Dockerfile" to listOf(
+                    "\uFEFFFROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine",
+                    "WORKDIR /app",
+                    "COPY ./out* ./",
+                    "ENV ASPNETCORE_URLS=\"http://*:5000\"",
+                    "EXPOSE 5000",
+                    "ENTRYPOINT [\"dotnet\", \"kuhr-admin-app.Server.dll\"]",
+                    ""
+                ).joinToString("\r\n")
+            )
+        )
+
+        withCapturedLogs("no.nav.checks.files.DistrolessCheck") { events ->
+            val results = Checks(gitHub, FakeDatastore()).runAll("navikt/repo", gitHub.files.keys)
+
+            assertTrue(events.none { it.level == Level.ERROR }, "A byte order mark must not cause an unexpected failure")
+            val result = assertIs<CheckResult.NeedsWork>(results.single { it.name == "DistrolessCheck" })
+            assertEquals(
+                listOf("'mcr.microsoft.com/dotnet/aspnet:8.0-alpine' is not a recommended base image. consider switching to distroless"),
+                result.reasons
+            )
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "# No FROM instruction", "FROM { templated }"])
+    fun `unverifiable Dockerfiles are unavailable instead of failed`(contents: String) = runBlocking {
+        val gitHub = FileGitHub(mapOf("Dockerfile" to contents))
+
+        withCapturedLogs("no.nav.checks.files.DistrolessCheck") { events ->
+            val results = Checks(gitHub, FakeDatastore()).runAll("navikt/repo", gitHub.files.keys)
+
+            assertTrue(events.none { it.level == Level.ERROR }, "Unavailable images must not cause an unexpected failure")
+            assertTrue(results.none { it.name == "DistrolessCheck" })
+            assertIs<CheckResult.AllGood>(results.single { it.name == "CopyDotDot" })
+            val unavailable = events.single {
+                it.message.formattedMessage == "Check unavailable; no verifiable Dockerfile base images"
+            }
+            assertEquals(Level.INFO, unavailable.level)
+            assertEquals("navikt/repo", unavailable.contextData.getValue<String>("repository"))
+            assertEquals("DistrolessCheck", unavailable.contextData.getValue<String>("check"))
+            assertNull(unavailable.thrown)
+            val summary = events.single { it.message.formattedMessage == "Repository checks finished" }
+            assertEquals("success", summary.contextData.getValue<String>("outcome"))
+            assertEquals("0", summary.contextData.getValue<String>("checks_failed"))
+            assertEquals("1", summary.contextData.getValue<String>("checks_unavailable"))
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `an unchanged approved Dockerfile does not mask a changed non-recommended image`(reverseOrder: Boolean) =

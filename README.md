@@ -63,6 +63,8 @@ The checks callback body has `nameWithOwner` (for example, `"navikt/my-repo"`), 
 
 Failed callbacks (network errors, `5xx`, `408`, `429`) are retried with exponential backoff. Callbacks that still fail are logged and counted in the `tpt_backend_callbacks_failed` metric, tagged with `callback`. If file checks cannot read the repository tree or a file, the affected checks are left out of the callback instead of being reported.
 
+If existing Dockerfiles contain no verifiable, non-templated `FROM` image, the distroless check is omitted with an INFO diagnostic and counted as `checks_unavailable` in the repository summary, not as a failure. A leading UTF-8 byte-order mark does not prevent distroless image assessment.
+
 Changed paths select content-based checks, but their read targets come from the complete current default-branch inventory, including unchanged matching files. Deleted or stale changed paths are not fetched. Inventory is shared with the gitignore presence check and reused for team runs. A file deleted after inventory collection can still produce a read failure; dependent checks remain omitted in that case.
 
 The file inventory contains blob paths (including symlinks), not directories or submodules. A directory or submodule named `.gitignore` does not satisfy the gitignore presence check.

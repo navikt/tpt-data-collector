@@ -1,21 +1,26 @@
 package no.nav.checks.files
 
+import io.ktor.util.logging.KtorSimpleLogger
 import kotlin.time.Clock
 import no.nav.checks.CheckResult
 import no.nav.checks.Severity.HIGH
 import no.nav.checks.Severity.LOW
 import no.nav.checks.Severity.MEDIUM
+import no.nav.logging.logEvent
+import org.slf4j.event.Level
 
 
 interface FileBasedCheck {
     fun filesICareAbout(changedFiles: Set<String>): List<String>
-    fun run(nameWithOwner: String, filesToCheck: Map<String, String>): CheckResult
+    /** Returns null when available file contents cannot be assessed. */
+    fun run(nameWithOwner: String, filesToCheck: Map<String, String>): CheckResult?
 }
 
 class DistrolessCheck : FileBasedCheck {
     private val name = this.javaClass.simpleName
     private val desc = "Distroless base images reduce the attack surface significantly."
     private val severity = MEDIUM
+    private val logger = KtorSimpleLogger(this::class.java.name)
     private val dockerfilePattern = Regex("""(^|[._-])[Dd]ockerfile([._-]|$)""")
 
     private val approvedImages = listOf(
@@ -28,19 +33,23 @@ class DistrolessCheck : FileBasedCheck {
     override fun filesICareAbout(changedFiles: Set<String>) =
         changedFiles.filter { dockerfilePattern.find(it) != null }
 
-    override fun run(nameWithOwner: String, filesToCheck: Map<String, String>): CheckResult {
+    override fun run(nameWithOwner: String, filesToCheck: Map<String, String>): CheckResult? {
         if (filesToCheck.isEmpty()) {
             return CheckResult.AllGood(name, desc, severity, Clock.System.now())
         }
         val lastBaseImages = filesToCheck.mapNotNull { (_, fileContents) ->
-            fileContents.lines()
+            fileContents.removePrefix("\uFEFF").lines()
                 .map { it.lowercase() }
                 .filter { it.startsWith("from") }
                 .filterNot{ it.contains("{") } // templated image name, we can't verify these
                 .lastOrNull()?.substringAfter("from ")?.substringBeforeLast("as ")
         }
         if (lastBaseImages.isEmpty()) {
-            throw NoSuchElementException("No non-templated FROM instructions found")
+            logger.logEvent(
+                Level.INFO, "Check unavailable; no verifiable Dockerfile base images",
+                "repository" to nameWithOwner, "check" to name
+            )
+            return null
         }
         val nonApprovedImages = lastBaseImages.filter { image -> approvedImages.none { image.startsWith(it) } }
 

@@ -1,10 +1,10 @@
 package no.nav.checks.files
 
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import no.nav.checks.CheckResult
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -65,9 +65,16 @@ class DistrolessCheckTest {
     @ParameterizedTest
     @ValueSource(strings = ["", "# No FROM instruction", "FROM { templated }"])
     fun `Existing Dockerfiles without any verifiable image remain unavailable`(contents: String) {
-        assertFailsWith<NoSuchElementException> {
-            DistrolessCheck().run("navikt/bogusrepo", mapOf("Dockerfile" to contents))
-        }
+        assertNull(DistrolessCheck().run("navikt/bogusrepo", mapOf("Dockerfile" to contents)))
+    }
+
+    @Test
+    fun `A byte order mark does not hide an approved runtime image`() {
+        val result = DistrolessCheck().run(
+            "navikt/bogusrepo", mapOf("Dockerfile" to "\uFEFFFROM cgr.dev/chainguard/go:latest")
+        )
+
+        assertIs<CheckResult.AllGood>(result)
     }
 
     @Test

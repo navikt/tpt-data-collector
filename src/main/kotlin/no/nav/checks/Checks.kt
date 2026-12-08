@@ -81,7 +81,7 @@ class Checks(val gitHub: GitHub, datastore: Datastore) {
         nameWithOwner: String,
         changedFiles: Set<String>,
         allFilesInRepo: Set<String>?
-    ): List<Deferred<Result<CheckResult>>> =
+    ): List<Deferred<Result<CheckResult?>>> =
         coroutineScope {
             val selectedChecks = fileBasedChecks.filter { it.filesICareAbout(changedFiles).isNotEmpty() }
             val affectedChecks = listOf(gitignoreCheck.javaClass.simpleName) +
@@ -96,7 +96,7 @@ class Checks(val gitHub: GitHub, datastore: Datastore) {
                     "operation" to "file_inventory", "repository" to nameWithOwner,
                     "affected_checks" to affectedChecks.joinToString(",")
                 )
-                return@coroutineScope affectedChecks.map { async { Result.failure<CheckResult>(ex) } }
+                return@coroutineScope affectedChecks.map { async { Result.failure<CheckResult?>(ex) } }
             }
             val gitignoreResult = async {
                 runCheck(nameWithOwner, gitignoreCheck.javaClass.simpleName) {
