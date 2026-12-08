@@ -5,6 +5,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpStatusCode.Companion.InternalServerError
 import io.ktor.http.HttpStatusCode.Companion.OK
@@ -25,6 +26,7 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
+import io.ktor.server.request.userAgent
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -281,6 +283,8 @@ private fun createGhWebhookAuthPlugin(macSecret: String) = createRouteScopedPlug
             .doFinal(bodyAsText.toByteArray())
         val ours = "sha256=${digest.fold("") { str, byte -> str + "%02x".format(byte) }}"
         if (!MessageDigest.isEqual(theirs.toByteArray(), ours.toByteArray())) {
+            val userAgent = call.request.userAgent() ?: "unknown"
+            call.application.log.info("Auth failed from User-Agent: $userAgent")
             call.respond(HttpStatusCode.Forbidden, "Signature is invalid")
             return@onCall
         }
