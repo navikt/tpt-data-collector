@@ -24,14 +24,16 @@ spec:
         - application: tpt-backend
   liveness:
     path: /internal/isAlive
+    initialDelay: 60
   readiness:
     path: /internal/isReady
+    initialDelay: 30
   replicas:
     max: 2
     min: 2
   resources:
     requests:
-      cpu: 50m
+      cpu: 200m
       memory: 256Mi
     limits:
       memory: 512Mi
