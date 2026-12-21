@@ -6,8 +6,8 @@ kotlin-test = "2.5.0"
 prometheus = "1.18.0"
 junit-jupiter = "6.1.3"
 bouncycastle = "1.87"
-neo4j = "6.4.0"
-nimbus = "10.11"
+neo4j = "6.5.0"
+nimbus = "10.11.1"
 log4j2 = "2.26.1"
 
 [libraries]
